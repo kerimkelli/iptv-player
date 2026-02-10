@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>IPTV Player</title>
+    
+    <!-- HLS.js - M3U8 stream oynatıcı -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    
+    <!-- Telegram Web App Script -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: #000;
+            overflow: hidden;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+        }
+        
+        #app {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        
+        #player-container {
+            flex: 1;
+            position: relative;
+            background: #000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+        
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 18px;
+            text-align: center;
+            z-index: 10;
+        }
+        
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #fff;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        #error {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 59, 48, 0.9);
+            color: #fff;
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            max-width: 80%;
+            display: none;
+            z-index: 20;
+        }
+        
+        #error h2 {
+            font-size: 24px;
+            margin-bottom: 15px;
+        }
+        
+        #error p {
+            font-size: 14px;
+            line-height: 1.6;
+            opacity: 0.9;
+        }
+        
+        #info {
+            background: rgba(0, 0, 0, 0.8);
+            color: #fff;
+            padding: 15px 20px;
+            backdrop-filter: blur(10px);
+        }
+        
+        #channel-name {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 5px;
+        }
+        
+        #stream-info {
+            font-size: 12px;
+            opacity: 0.7;
+            display: flex;
+            gap: 15px;
+        }
+        
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background: #34c759;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 5px;
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        #controls {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+        }
+        
+        .control-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: #fff;
+            padding: 12px 24px;
+            border-radius: 25px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(10px);
+        }
+        
+        .control-btn:active {
+            transform: scale(0.95);
+            background: rgba(255, 255, 255, 0.3);
+        }
+        
+        .control-btn.active {
+            background: #007aff;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- Player Container -->
+        <div id="player-container">
+            <video id="video" controls playsinline></video>
+            
+            <!-- Loading Spinner -->
+            <div id="loading">
+                <div class="spinner"></div>
+                <div>Yükleniyor...</div>
+            </div>
+            
+            <!-- Error Message -->
+            <div id="error">
+                <h2>⚠️ Hata</h2>
+                <p id="error-message">Stream yüklenemedi. Lütfen başka bir kanal deneyin.</p>
+            </div>
+        </div>
+        
+        <!-- Channel Info -->
+        <div id="info">
+            <div id="channel-name">📺 Kanal Yükleniyor...</div>
+            <div id="stream-info">
+                <span><span class="status-dot"></span>Canlı</span>
+                <span id="quality">HD</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Telegram Web App'i başlat
+        let tg = window.Telegram.WebApp;
+        tg.ready();
+        tg.expand();
+        
+        // Elementi al
+        const video = document.getElementById('video');
+        const loading = document.getElementById('loading');
+        const error = document.getElementById('error');
+        const errorMessage = document.getElementById('error-message');
+        const channelName = document.getElementById('channel-name');
+        const quality = document.getElementById('quality');
+        
+        // URL parametrelerinden stream bilgisini al
+        const urlParams = new URLSearchParams(window.location.search);
+        const streamUrl = urlParams.get('url');
+        const name = urlParams.get('name') || 'Bilinmeyen Kanal';
+        
+        // Kanal adını göster
+        channelName.textContent = `📺 ${decodeURIComponent(name)}`;
+        
+        // Stream yoksa hata göster
+        if (!streamUrl) {
+            showError('Stream URL bulunamadı!');
+        } else {
+            playStream(decodeURIComponent(streamUrl));
+        }
+        
+        function playStream(url) {
+            console.log('Stream URL:', url);
+            
+            // HLS stream kontrolü
+            if (url.includes('.m3u8') || url.includes('m3u')) {
+                // HLS stream - HLS.js kullan
+                if (Hls.isSupported()) {
+                    const hls = new Hls({
+                        enableWorker: true,
+                        lowLatencyMode: true,
+                        backBufferLength: 90
+                    });
+                    
+                    hls.loadSource(url);
+                    hls.attachMedia(video);
+                    
+                    hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                        hideLoading();
+                        video.play().catch(e => {
+                            console.log('Autoplay engellendi:', e);
+                        });
+                    });
+                    
+                    hls.on(Hls.Events.ERROR, function(event, data) {
+                        console.error('HLS Hatası:', data);
+                        if (data.fatal) {
+                            showError('Stream oynatılamadı. Kanal şu an yayında olmayabilir.');
+                        }
+                    });
+                    
+                    // Kalite bilgisi
+                    hls.on(Hls.Events.LEVEL_LOADED, function(event, data) {
+                        const level = hls.levels[hls.currentLevel];
+                        if (level) {
+                            quality.textContent = `${level.height}p`;
+                        }
+                    });
+                    
+                } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    // Safari - native HLS desteği
+                    video.src = url;
+                    hideLoading();
+                    video.play().catch(e => {
+                        console.log('Autoplay engellendi:', e);
+                    });
+                } else {
+                    showError('Tarayıcınız HLS stream formatını desteklemiyor.');
+                }
+            } else {
+                // Normal video dosyası
+                video.src = url;
+                hideLoading();
+                video.play().catch(e => {
+                    console.log('Autoplay engellendi:', e);
+                });
+            }
+        }
+        
+        function hideLoading() {
+            loading.style.display = 'none';
+        }
+        
+        function showError(message) {
+            loading.style.display = 'none';
+            error.style.display = 'block';
+            errorMessage.textContent = message;
+        }
+        
+        // Video olayları
+        video.addEventListener('loadstart', () => {
+            loading.style.display = 'block';
+        });
+        
+        video.addEventListener('canplay', () => {
+            hideLoading();
+        });
+        
+        video.addEventListener('error', (e) => {
+            showError('Video yüklenirken hata oluştu. Stream geçerli olmayabilir.');
+        });
+        
+        // Sayfa kapatıldığında Telegram'a bildir
+        window.addEventListener('beforeunload', () => {
+            tg.close();
+        });
+        
+        // Telegram tema renklerini kullan
+        if (tg.themeParams) {
+            document.documentElement.style.setProperty('--tg-theme-bg-color', tg.themeParams.bg_color);
+            document.documentElement.style.setProperty('--tg-theme-text-color', tg.themeParams.text_color);
+        }
+    </script>
+</body>
+</html>
